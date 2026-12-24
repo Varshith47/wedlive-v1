@@ -152,7 +152,7 @@ export function dateLabel(date: string) {
 export function publicLink(w: Wedding, demo: boolean) {
   const u = new URL(location.origin);
   u.pathname = "/";
-  if (demo) u.searchParams.set("demo", encodeURIComponent(JSON.stringify(w)));
+  if (demo) u.searchParams.set("demo", JSON.stringify(w));
   else u.searchParams.set("event", w.id);
   return u.toString();
 }

@@ -6,6 +6,8 @@ import {
   Broadcast,
   Links,
 } from "@/components/celebration";
+import { Help } from "@/components/highlights";
+import { Directory, ListingForm } from "@/components/directory";
 import { Guestbook, Inbox } from "@/components/guestbook";
 import { Business } from "@/components/business";
 import { valid, details, https } from "@/lib/celebration";
@@ -255,9 +257,12 @@ function PublicWedding({
           </a>
         )}
         <Gallery w={w} />
+        <Help w={w} />
         <Guestbook w={w} demo={snapshot} preview={preview} />
         <div className="wedding-footer">
-          {w.studio.logo && <img src={w.studio.logo} alt={w.studio.name} />}
+          {w.studio.logo && https(w.studio.logo) && (
+            <img src={w.studio.logo} alt={w.studio.name} />
+          )}
           <span>Captured with love by</span>
           <strong>{w.studio.name}</strong>
           {w.studio.phone && <span>{w.studio.phone}</span>}
@@ -330,6 +335,18 @@ export default function Home() {
   }
   async function loadStudio(id: string) {
     if (!supabase) return;
+    const partner = sessionStorage.getItem("partner");
+    if (
+      partner &&
+      partner !== id &&
+      sessionStorage.getItem("signup-ref") === "yes"
+    ) {
+      const r = await supabase
+        .from("wl_referrals")
+        .insert({ member: id, partner });
+      if (!r.error || r.error.code === "23505")
+        sessionStorage.removeItem("partner");
+    }
     const [a, b] = await Promise.all([
       supabase
         .from("studios")
@@ -351,6 +368,12 @@ export default function Home() {
   }
   useEffect(() => {
     const params = new URLSearchParams(location.search);
+    const partner = params.get("ref");
+    if (partner && /^[a-f0-9-]{36}$/i.test(partner)) {
+      sessionStorage.setItem("partner", partner);
+      setView("auth");
+      setSignup(true);
+    }
     if (params.has("reset") && supabase) {
       setReset(true);
       setView("auth");
@@ -360,7 +383,9 @@ export default function Home() {
     const event = params.get("event");
     if (snapshot) {
       try {
-        const w = JSON.parse(decodeURIComponent(snapshot)) as Wedding;
+        const w = JSON.parse(
+          snapshot.startsWith("{") ? snapshot : decodeURIComponent(snapshot),
+        ) as Wedding;
         if (
           !w.bride ||
           !w.groom ||
@@ -402,7 +427,7 @@ export default function Home() {
           .eq("status", "published")
           .maybeSingle()
           .then(({ data }) => {
-            if (data) setGuest(data as Wedding);
+            if (data && data.studio) setGuest(data as Wedding);
             else setMissing(true);
           });
       else setMissing(true);
@@ -463,6 +488,8 @@ export default function Home() {
   }
   function startDemo() {
     setDemo(true);
+    setDraft(null);
+    setGuest(null);
     setUid("");
     try {
       const x = JSON.parse(localStorage.getItem(storage) || "null");
@@ -491,6 +518,8 @@ export default function Home() {
       location.replace("/");
       return;
     }
+    if (signup && sessionStorage.getItem("partner"))
+      sessionStorage.setItem("signup-ref", "yes");
     const r = signup
       ? await supabase.auth.signUp({
           email,
@@ -604,6 +633,7 @@ export default function Home() {
     if (!demo && supabase) await supabase.auth.signOut();
     setUid("");
     setPassword("");
+    setReset(false);
     setDraft(null);
     setGuest(null);
     setEvents([]);
@@ -826,6 +856,7 @@ export default function Home() {
                 ))}
               </div>
             </section>
+            <Directory />
             <section id="how" className="section how">
               <div>
                 <span className="eyebrow">SIMPLE BY DESIGN</span>
@@ -1132,7 +1163,18 @@ export default function Home() {
                       {visible.map((w) => (
                         <article className="event-card" key={w.id}>
                           <div className={"event-cover " + w.theme}>
-                            <div className="card-monogram">
+                            {details(w).cover && https(details(w).cover) && (
+                              <img
+                                className="absolute inset-0 w-full h-full object-cover"
+                                alt=""
+                                src={details(w).cover}
+                                referrerPolicy="no-referrer"
+                              />
+                            )}
+                            <div
+                              className="card-monogram"
+                              hidden={!!details(w).cover}
+                            >
                               {w.bride.charAt(0)}
                               <i>&amp;</i>
                               {w.groom.charAt(0)}
@@ -1493,6 +1535,7 @@ export default function Home() {
                   {error && <p className="error">{error}</p>}
                   <Button>Save studio branding</Button>
                 </form>
+                <ListingForm uid={uid} studio={studio} />
               </section>
             ) : null}
           </main>

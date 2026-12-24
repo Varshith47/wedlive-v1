@@ -35,6 +35,22 @@ await db.exec("set role anon");
 assert.deepEqual((await q("select wl_guest('w','list')"))[0].wl_guest, [
   { guest: "Anna", wish: "Love" },
 ]);
+await db.exec(
+  `reset role;update wl_private.settings set enforce_plans=true;set role authenticated;set app.uid='${owner}';update events set status='published' where id='w'`,
+);
+await assert.rejects(q("update events set status='published' where id='d'"));
+await db.exec(
+  `reset role;insert into wl_payments(payment_id,owner_id,plan,amount,order_id) values('pay','${owner}','Standard',49900,'order');set role authenticated;update events set status='published' where id='d'; update events set status='draft' where id='d';update events set status='published' where id='d'`,
+);
+await assert.rejects(q("update wl_payments set plan='Studio Pro'"));
+await db.exec(
+  `insert into wl_directory(name,city,phone) values('Sample','Hyderabad','919999999999');set app.uid='${other}'`,
+);
+assert.equal((await q("delete from wl_directory returning *")).length, 0);
+assert.equal((await q("select * from wl_payments")).length, 0);
+console.log(
+  "PASS publishing quota, credit reuse, owner-only payments and listing writes",
+);
 await db.close();
 console.log(
   "PASS migration twice, draft isolation, tenant isolation, moderation, anonymous privacy, views",

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { Highlights } from "./highlights";
 import { Button } from "./ui/button";
 import {
   calendar,
@@ -135,6 +136,7 @@ export function Creator({
           onChange={(e) => change({ highlight: e.target.value })}
         />
       </label>
+      <Highlights w={w} />
       <label>
         Alternative video source · MP4 or browser-supported HLS
         <input
