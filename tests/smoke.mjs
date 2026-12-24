@@ -15,9 +15,7 @@ const child = spawn(
     stdio: "inherit",
     env: {
       ...process.env,
-      NEXT_PUBLIC_ENABLE_BILLING: "false",
       NEXT_PUBLIC_ENABLE_AI: "false",
-      RAZORPAY_WEBHOOK_SECRET: "",
     },
   },
 );
@@ -31,10 +29,10 @@ try {
   }
   assert.match(await response.text(), /Version 5/);
   for (const [p, status] of [
-    ["admin", 403],
+    ["admin", 410],
     ["invite", 503],
-    ["checkout", 503],
-    ["webhook", 503],
+    ["checkout", 410],
+    ["webhook", 410],
   ])
     assert.equal(
       (await get("/api/" + p, p === "admin" ? "GET" : "POST")).status,

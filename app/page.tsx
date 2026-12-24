@@ -60,7 +60,15 @@ import {
   type Studio,
   type Theme,
 } from "@/lib/data";
+import {
+  ops,
+  Access,
+  Control,
+  StudioKey,
+  channel,
+} from "@/components/operations";
 type View =
+  | "admin"
   | "inbox"
   | "billing"
   | "landing"
@@ -306,6 +314,46 @@ function PublicWedding({
   );
 }
 export default function Home() {
+  useEffect(() => {
+    if (!supabase) return;
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") {
+        setRole("checking");
+        setUid("");
+        setEvents([]);
+        setShare(null);
+        setDraft(null);
+        keys([]);
+        setView((v) => (v === "public" ? v : "landing"));
+      }
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+  const [role, setRole] = useState("checking"),
+    [assigned, keys] = useState<string[]>([]);
+  async function connect(id: string) {
+    setRole("checking");
+    setDemo(false);
+    setUid(id);
+    setEvents([]);
+    setDraft(null);
+    setShare(null);
+    setPassword("");
+    setStudio({ name: "My Studio", phone: "", accent: "", logo: "" });
+    keys([]);
+    go("dashboard");
+    try {
+      const a = await ops<{ role: string }>("access");
+      if (a.role === "admin" || a.role === "approved") {
+        await loadStudio(id);
+        if (a.role === "admin") go("admin");
+      }
+      setRole(a.role);
+    } catch (e) {
+      setRole("error");
+      flash(String(e));
+    }
+  }
   const [reset, setReset] = useState(false);
   const [view, setView] = useState<View>("landing"),
     [returnView, setReturnView] = useState<View>("landing"),
@@ -347,6 +395,8 @@ export default function Home() {
       if (!r.error || r.error.code === "23505")
         sessionStorage.removeItem("partner");
     }
+    const cfg = await ops<{ streams: string[] }>("settings");
+    keys(cfg?.streams || []);
     const [a, b] = await Promise.all([
       supabase
         .from("studios")
@@ -374,6 +424,7 @@ export default function Home() {
       setView("auth");
       setSignup(true);
     }
+    if (params.has("login")) setView("auth");
     if (params.has("reset") && supabase) {
       setReset(true);
       setView("auth");
@@ -443,12 +494,7 @@ export default function Home() {
     if (supabase) {
       supabase.auth.getSession().then(({ data }) => {
         if (data.session) {
-          setDemo(false);
-          setEvents([]);
-          setStudio({ name: "My Studio", logo: "", phone: "", accent: "" });
-          setUid(data.session.user.id);
-          loadStudio(data.session.user.id);
-          setView("dashboard");
+          void connect(data.session.user.id);
         }
       });
     }
@@ -487,6 +533,8 @@ export default function Home() {
     window.scrollTo({ top: 0, behavior: "instant" });
   }
   function startDemo() {
+    setRole("demo");
+    keys([]);
     setDemo(true);
     setDraft(null);
     setGuest(null);
@@ -537,13 +585,7 @@ export default function Home() {
       setSignup(false);
       return;
     }
-    const id = r.data.session.user.id;
-    setUid(id);
-    setDemo(false);
-    setEvents([]);
-    setStudio({ name: "My Studio", logo: "", phone: "", accent: "" });
-    await loadStudio(id);
-    go("dashboard");
+    await connect(r.data.session.user.id);
   }
   async function save(publish = false) {
     if (!draft) return;
@@ -573,9 +615,12 @@ export default function Home() {
     setLoading(true);
     setError("");
     if (!demo && supabase) {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("events")
-        .upsert({ ...w, owner_id: uid });
+        .upsert({ ...w, owner_id: uid })
+        .select()
+        .single();
+      if (data) Object.assign(w, data);
       if (error) {
         setError(error.message);
         setLoading(false);
@@ -630,7 +675,10 @@ export default function Home() {
     go("dashboard");
   }
   async function signOut() {
-    if (!demo && supabase) await supabase.auth.signOut();
+    setRole("checking");
+    keys([]);
+    setShare(null);
+    if (!demo && supabase) await supabase.auth.signOut({ scope: "local" });
     setUid("");
     setPassword("");
     setReset(false);
@@ -665,6 +713,13 @@ export default function Home() {
         <Button onClick={() => location.assign("/")}>Back to WedLive</Button>
       </div>
     );
+  if (
+    !demo &&
+    uid &&
+    !["admin", "approved"].includes(role) &&
+    !["landing", "auth", "public"].includes(view)
+  )
+    return <Access role={role} exit={signOut} reload={() => connect(uid)} />;
   if (view === "public") {
     if (
       guest &&
@@ -718,6 +773,9 @@ export default function Home() {
               <a href="#features">Features</a>
               <a href="#templates">Templates</a>
               <a href="#how">How it works</a>
+              <a href={channel} target="_blank" rel="noreferrer">
+                YouTube
+              </a>
             </nav>
             <div className="nav-actions">
               <Button variant="ghost" onClick={() => go("auth")}>
@@ -878,7 +936,7 @@ export default function Home() {
           </main>
           <footer className="landing-footer">
             <Brand onClick={() => go("landing")} />
-            <span>© WedLive Studio · Version 5</span>
+            <span>© WedLive Studio · Version 5.1</span>
             <button onClick={() => go("auth")}>Studio login</button>
           </footer>
         </div>
@@ -905,13 +963,13 @@ export default function Home() {
                 {reset
                   ? "New password"
                   : signup
-                    ? "Create your studio"
+                    ? "Verify your email"
                     : "Welcome back."}
               </h1>
               <p>
                 {signup
-                  ? "Start your wedding workspace."
-                  : "Sign in to your studio workspace."}
+                  ? "Verify your email, then request access. A super admin reviews each new studio."
+                  : "Sign in as a studio or super admin."}
               </p>
               {!supabase && (
                 <div className="info-banner">
@@ -937,8 +995,12 @@ export default function Home() {
                   <input
                     type="password"
                     required
-                    minLength={6}
-                    placeholder="At least 6 characters"
+                    minLength={signup || reset ? 10 : 6}
+                    placeholder={
+                      signup || reset
+                        ? "At least 10 characters"
+                        : "Your password"
+                    }
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
@@ -950,7 +1012,7 @@ export default function Home() {
                     : reset
                       ? "Save password"
                       : signup
-                        ? "Create account"
+                        ? "Register email"
                         : "Sign in"}
                 </Button>
               </form>
@@ -979,7 +1041,7 @@ export default function Home() {
                     setError("");
                   }}
                 >
-                  {signup ? "Sign in" : "Create account"}
+                  {signup ? "Sign in" : "Register email"}
                 </button>
               </p>
               <div className="or">OR</div>
@@ -1004,6 +1066,14 @@ export default function Home() {
               <ChevronDown size={14} />
             </div>
             <span className="side-label">WORKSPACE</span>
+            {role === "admin" && !demo && (
+              <button
+                className={view === "admin" ? "active" : ""}
+                onClick={() => go("admin")}
+              >
+                <LockKeyhole size={19} /> Super admin
+              </button>
+            )}
             <button
               className={view === "dashboard" ? "active" : ""}
               onClick={() => go("dashboard")}
@@ -1031,6 +1101,14 @@ export default function Home() {
             <button onClick={() => openPreview(samples[0])}>
               <Eye size={19} /> Sample wedding
             </button>
+            <a
+              className="channelLink"
+              href={channel}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Video size={18} /> YouTube channel
+            </a>
             <div className="side-bottom">
               <div className="side-tip">
                 <Heart size={21} />
@@ -1054,15 +1132,17 @@ export default function Home() {
               <div>
                 <span className="crumb">Studio / </span>
                 <b>
-                  {view === "inbox"
-                    ? "Guests"
-                    : view === "billing"
-                      ? "Accounts"
-                      : view === "editor"
-                        ? "Event editor"
-                        : view === "branding"
-                          ? "Branding"
-                          : "Events"}
+                  {view === "admin"
+                    ? "Super admin"
+                    : view === "inbox"
+                      ? "Guests"
+                      : view === "billing"
+                        ? "Accounts"
+                        : view === "editor"
+                          ? "Event editor"
+                          : view === "branding"
+                            ? "Branding"
+                            : "Events"}
                 </b>
               </div>
               <div className="top-right">
@@ -1081,10 +1161,12 @@ export default function Home() {
                 <button onClick={() => go("auth")}>Studio sign in</button>
               </div>
             )}
-            {view === "inbox" ? (
+            {view === "admin" && role === "admin" && !demo ? (
+              <Control refresh={() => void loadStudio(uid)} />
+            ) : view === "inbox" ? (
               <Inbox events={events} demo={demo} />
             ) : view === "billing" ? (
-              <Business events={events} demo={demo} />
+              <Business events={events} demo={demo} admin={role === "admin"} />
             ) : view === "dashboard" ? (
               <section className="dashboard">
                 <div className="page-heading">
@@ -1096,9 +1178,16 @@ export default function Home() {
                       experiences.
                     </p>
                   </div>
-                  <Button onClick={newEvent}>
-                    <Plus size={20} /> Create event
-                  </Button>
+                  <div className="flex gap-2 flex-wrap">
+                    {!demo && (
+                      <Button variant="outline" onClick={() => connect(uid)}>
+                        Refresh events
+                      </Button>
+                    )}
+                    <Button onClick={newEvent}>
+                      <Plus size={20} /> Create event
+                    </Button>
+                  </div>
                 </div>
                 <div className="stats">
                   <div>
@@ -1321,12 +1410,22 @@ export default function Home() {
                         <Video size={20} /> Live streaming
                       </h2>
                       <p>
-                        Paste a YouTube Live or video link. Make sure embedding
-                        is enabled in YouTube Studio.
+                        {assigned.includes(draft.id)
+                          ? "Your administrator linked this broadcast."
+                          : "Save the draft for a broadcast assignment or paste a YouTube watch URL. Do not enter a stream key here."}{" "}
+                        <a
+                          href={channel}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="underline"
+                        >
+                          @Varshithreddy47
+                        </a>
                       </p>
                       <label>
                         YouTube URL
                         <input
+                          readOnly={assigned.includes(draft.id)}
                           value={draft.stream}
                           placeholder="https://www.youtube.com/live/..."
                           onChange={(e) =>
@@ -1334,6 +1433,9 @@ export default function Home() {
                           }
                         />
                       </label>
+                      {assigned.includes(draft.id) && (
+                        <StudioKey key={draft.id} event={draft.id} />
+                      )}
                       {draft.stream && (
                         <small
                           className={videoId(draft.stream) ? "valid" : "error"}

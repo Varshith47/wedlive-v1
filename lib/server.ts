@@ -11,9 +11,5 @@ export async function user(req: Request) {
   );
   return (await db.auth.getUser(token)).data.user;
 }
-export function privileged() {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  return key && url ? createClient(url, key, options) : null;
-}
 export const fail = (error: string, status = 400) =>
   Response.json({ error }, { status });
