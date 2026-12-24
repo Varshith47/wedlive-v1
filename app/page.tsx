@@ -313,7 +313,36 @@ function PublicWedding({
     </div>
   );
 }
+import { mailError } from "@/lib/mail";
 export default function Home() {
+  const [seconds, tick] = useState(0);
+  useEffect(() => {
+    const update = () =>
+      tick(
+        Math.max(
+          0,
+          Math.ceil(
+            (Number(localStorage.getItem("wl-mail-next") || 0) - Date.now()) /
+              1000,
+          ),
+        ),
+      );
+    update();
+    const id = setInterval(update, 1000);
+    return () => clearInterval(id);
+  }, []);
+  function pauseMail(n: number) {
+    if (n) {
+      localStorage.setItem("wl-mail-next", String(Date.now() + n * 1000));
+      tick(n);
+    }
+  }
+  function emailIssue(e: { status?: number; code?: string; message: string }) {
+    const issue = mailError(e);
+    pauseMail(issue.wait);
+    setError(issue.message);
+  }
+
   useEffect(() => {
     if (!supabase) return;
     const { data } = supabase.auth.onAuthStateChange((event) => {
@@ -551,6 +580,7 @@ export default function Home() {
   }
   async function auth(e: React.FormEvent) {
     e.preventDefault();
+    if (loading || (signup && seconds > 0 && !reset)) return;
     if (!supabase) {
       setError(
         "Supabase is not configured on this deployment. Use the demo workspace.",
@@ -577,10 +607,12 @@ export default function Home() {
       : await supabase.auth.signInWithPassword({ email, password });
     setLoading(false);
     if (r.error) {
-      setError(r.error.message);
+      if (signup) emailIssue(r.error);
+      else setError(r.error.message);
       return;
     }
     if (!r.data.session) {
+      pauseMail(60);
       flash("Check your email to confirm your account, then sign in.");
       setSignup(false);
       return;
@@ -936,7 +968,7 @@ export default function Home() {
           </main>
           <footer className="landing-footer">
             <Brand onClick={() => go("landing")} />
-            <span>© WedLive Studio · Version 5.1</span>
+            <span>© WedLive Studio · Version 5.1.1</span>
             <button onClick={() => go("auth")}>Studio login</button>
           </footer>
         </div>
@@ -1006,30 +1038,44 @@ export default function Home() {
                   />
                 </label>
                 {error && <p className="error">{error}</p>}
-                <Button disabled={loading} className="w-full">
-                  {loading
-                    ? "Please wait…"
-                    : reset
-                      ? "Save password"
-                      : signup
-                        ? "Register email"
-                        : "Sign in"}
+                <Button
+                  disabled={loading || (signup && seconds > 0 && !reset)}
+                  className="w-full"
+                >
+                  {signup && seconds > 0 && !reset
+                    ? "Email button reopens in " + seconds + "s"
+                    : loading
+                      ? "Please wait…"
+                      : reset
+                        ? "Save password"
+                        : signup
+                          ? "Register email"
+                          : "Sign in"}
                 </Button>
               </form>
               {!signup && !reset && supabase && (
                 <button
+                  disabled={loading || seconds > 0}
                   className="back mt-3"
                   onClick={async () => {
+                    setError("");
                     if (!email) return setError("Enter your email first.");
+                    setLoading(true);
                     const r = await supabase!.auth.resetPasswordForEmail(
                       email,
                       { redirectTo: location.origin + "/?reset=1" },
                     );
-                    if (r.error) setError(r.error.message);
-                    else flash("Check your inbox for a reset link.");
+                    setLoading(false);
+                    if (r.error) emailIssue(r.error);
+                    else {
+                      pauseMail(60);
+                      flash("Check your inbox for a reset link.");
+                    }
                   }}
                 >
-                  Forgot password?
+                  {seconds > 0
+                    ? "Password reset available in " + seconds + "s"
+                    : "Forgot password?"}
                 </button>
               )}
               <p className="auth-toggle">
